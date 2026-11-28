@@ -7,6 +7,47 @@
 
 const mongoose = require('mongoose');
 require('dotenv').config();
+
+// ─── STRICT PRODUCTION EXECUTION GUARD ─────────────────────────────────────────
+function assertSafeExecutionEnvironment() {
+    // 1. Strict NODE_ENV check
+    if (process.env.NODE_ENV === 'production') {
+        console.error('\n❌ FATAL SAFETY ERROR: qa-positions.js cannot be executed when NODE_ENV is "production".');
+        console.error('This script mutates Program records and must only be executed against an isolated local/test database.\n');
+        process.exit(1);
+    }
+
+    // 2. Explicit confirmation variable required
+    if (process.env.ALLOW_QA_SCRIPT !== 'true') {
+        console.error('\n❌ EXECUTION REFUSED: qa-positions.js performs direct database mutations.');
+        console.error('To run this test utility, explicitly set ALLOW_QA_SCRIPT=true in your environment.');
+        console.error('Ensure MONGO_URI points strictly to a local or disposable test database.\n');
+        process.exit(1);
+    }
+
+    // 3. Database URI safety check
+    const uri = process.env.MONGO_URI || '';
+    if (!uri) {
+        console.error('\n❌ EXECUTION ERROR: MONGO_URI environment variable is missing or empty.\n');
+        process.exit(1);
+    }
+
+    const isLocalOrTest =
+        uri.includes('localhost') ||
+        uri.includes('127.0.0.1') ||
+        uri.includes('test') ||
+        process.env.ALLOW_QA_REMOTE_TEST_DB === 'true';
+
+    if (!isLocalOrTest) {
+        console.error('\n❌ SAFETY CHECK FAILED: MONGO_URI appears to reference an external or non-local database.');
+        console.error(`Target URI: ${uri.replace(/\/\/([^:]+):([^@]+)@/, '//***:***@')}`);
+        console.error('If this is an intentional remote test cluster, also set ALLOW_QA_REMOTE_TEST_DB=true.\n');
+        process.exit(1);
+    }
+}
+
+assertSafeExecutionEnvironment();
+
 const Program = require('./models/Program');
 const Participant = require('./models/Participant');
 
