@@ -33,68 +33,68 @@ export default function PublicViewer() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [latestResult, setLatestResult] = useState<{ programName: string; stageName?: string; stagePosition?: number | null; results: ParticipantResult[] } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        // 1. Fetch public team leaderboard
-        const teamsData = await apiRequest('/public/teams/leaderboard');
-        setTeams(teamsData);
+  const fetchData = async (isManual = false) => {
+    if (isManual) setRefreshing(true);
+    try {
+      // 1. Fetch public team leaderboard
+      const teamsData = await apiRequest('/public/teams/leaderboard');
+      setTeams(teamsData);
 
-        // 2. Fetch public programs list to find the latest completed one
-        const programsData: Program[] = await apiRequest('/public/programs');
+      // 2. Fetch public programs list to find the latest completed one
+      const programsData: Program[] = await apiRequest('/public/programs');
+      
+      if (programsData.length > 0) {
+        const lastProgram = programsData[0]; // Already sorted by updatedAt desc in backend
         
-        if (programsData.length > 0) {
-          const lastProgram = programsData[0]; // Already sorted by updatedAt desc in backend
-          
-          // 3. Fetch public results for the last program
-          const resultsData = await apiRequest(`/public/results/${lastProgram._id}`);
+        // 3. Fetch public results for the last program
+        const resultsData = await apiRequest(`/public/results/${lastProgram._id}`);
 
-          // Map the ProgramResult schema to our ParticipantResult interface
-          const mappedResults: ParticipantResult[] = resultsData.flatMap((res: any) => {
-            const combinedScore = (res.positionPoints || 0) + (res.gradePoints || 0);
-            if (res.participantIds && res.participantIds.length > 0) {
-              return res.participantIds.map((p: any) => ({
-                participantId: p._id || 'N/A',
-                name: p.name || 'N/A',
-                chestNumber: p.chestNumber || 'N/A',
-                teamName: res.teamId?.name || p.teamId?.name || 'No Team',
-                totalScore: combinedScore,
-                grade: res.grade || null,
-                percentage: res.percentage ?? null,
-              }));
-            }
-            return [{
-              participantId: res.participantId?._id || 'N/A',
-              name: res.participantId?.name || 'N/A',
-              chestNumber: res.participantId?.chestNumber || 'N/A',
-              teamName: res.teamId?.name || 'No Team',
+        // Map the ProgramResult schema to our ParticipantResult interface
+        const mappedResults: ParticipantResult[] = resultsData.flatMap((res: any) => {
+          const combinedScore = (res.positionPoints || 0) + (res.gradePoints || 0);
+          if (res.participantIds && res.participantIds.length > 0) {
+            return res.participantIds.map((p: any) => ({
+              participantId: p._id || 'N/A',
+              name: p.name || 'N/A',
+              chestNumber: p.chestNumber || 'N/A',
+              teamName: res.teamId?.name || p.teamId?.name || 'No Team',
               totalScore: combinedScore,
               grade: res.grade || null,
               percentage: res.percentage ?? null,
-            }];
-          });
+            }));
+          }
+          return [{
+            participantId: res.participantId?._id || 'N/A',
+            name: res.participantId?.name || 'N/A',
+            chestNumber: res.participantId?.chestNumber || 'N/A',
+            teamName: res.teamId?.name || 'No Team',
+            totalScore: combinedScore,
+            grade: res.grade || null,
+            percentage: res.percentage ?? null,
+          }];
+        });
 
-          setLatestResult({
-            programName: lastProgram.name,
-            stageName: lastProgram.stageId?.name,
-            stagePosition: lastProgram.stagePosition,
-            results: mappedResults.slice(0, 15) // slice to 15 in case of big groups
-          });
-        } else {
-          setLatestResult(null);
-        }
-
-        setLoading(false);
-      } catch (err) {
-        console.error('Public View Data Error:', err);
-        setLoading(false);
+        setLatestResult({
+          programName: lastProgram.name,
+          stageName: lastProgram.stageId?.name,
+          stagePosition: lastProgram.stagePosition,
+          results: mappedResults.slice(0, 15) // slice to 15 in case of big groups
+        });
+      } else {
+        setLatestResult(null);
       }
-    };
+    } catch (err) {
+      console.error('Public View Data Error:', err);
+    } finally {
+      setLoading(false);
+      if (isManual) setRefreshing(false);
+    }
+  };
 
+  useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 10000); // Poll every 10s for "Live" updates
-    return () => clearInterval(interval);
   }, []);
 
   return (
@@ -105,11 +105,22 @@ export default function PublicViewer() {
           <h1 className="text-3xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-pink-600">
             Art Festival 2026
           </h1>
-          <p className="text-gray-400 text-sm tracking-widest uppercase">Live Results</p>
+          <p className="text-gray-400 text-sm tracking-widest uppercase">Festival Results & Standings</p>
         </div>
-        <Link href="/login" className="px-4 py-2 border border-gray-700 hover:border-purple-500 rounded-full text-xs font-bold transition duration-300 text-gray-300 hover:text-white hover:bg-purple-500/10">
-          Admin / Judge Login
-        </Link>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => fetchData(true)}
+            disabled={loading || refreshing}
+            className="px-4 py-2 border border-gray-700 hover:border-purple-500 rounded-full text-xs font-bold transition duration-300 text-gray-300 hover:text-white hover:bg-purple-500/10 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+            title="Refresh public results and team standings"
+          >
+            <span className={refreshing ? 'inline-block animate-spin' : ''}>↻</span>
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+          <Link href="/login" className="px-4 py-2 border border-gray-700 hover:border-purple-500 rounded-full text-xs font-bold transition duration-300 text-gray-300 hover:text-white hover:bg-purple-500/10">
+            Admin / Judge Login
+          </Link>
+        </div>
       </header>
 
       <main className="p-6 max-w-7xl mx-auto space-y-12">
@@ -242,9 +253,9 @@ export default function PublicViewer() {
           </section>
         </div>
 
-        {/* Footer/Marquee or updates */}
+        {/* Footer */}
         <div className="text-center text-gray-500 text-xs">
-          Auto-refreshing every 10 seconds • Designed for Art Festival 2026
+          Designed for Art Festival 2026
         </div>
 
       </main>

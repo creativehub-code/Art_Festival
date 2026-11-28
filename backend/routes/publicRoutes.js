@@ -1,7 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { getPublicResults } = require("../controllers/markController");
-const { getTeamLeaderboard } = require("../controllers/teamController");
+const { getTeamLeaderboard, getPublicStats } = require("../controllers/teamController");
 const { getPublicPrograms } = require("../controllers/programController");
 const { getStages } = require("../controllers/stageController");
 
@@ -24,5 +24,10 @@ router.get("/programs", getPublicPrograms);
 // @route   GET /api/public/stages
 // @access  Public
 router.get("/stages", getStages);
+
+// @desc    Get public participant and team counts
+// @route   GET /api/public/stats
+// @access  Public
+router.get("/stats", getPublicStats);
 
 module.exports = router;

@@ -8,10 +8,14 @@ const mongoose = require("mongoose");
 const cookieParser = require("cookie-parser");
 const jwt = require("jsonwebtoken");
 const { setCsrfToken, validateCsrf } = require("./middleware/csrfMiddleware");
+const { getValidatedFrontendUrl } = require("./utils/institutionTokenUtils");
 
 const connectDB = require("./config/db");
 
 dotenv.config();
+
+// Fail fast at startup if FRONTEND_URL is missing or invalid in production
+const validatedFrontendUrl = getValidatedFrontendUrl();
 
 // Connect to Database
 connectDB();
@@ -53,6 +57,14 @@ const authLimiterAccount = rateLimit({
   }
 });
 
+const publicApplicationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: process.env.PUBLIC_APPLY_RATE_LIMIT ? parseInt(process.env.PUBLIC_APPLY_RATE_LIMIT, 10) : 10, // Maximum 10 requests per IP per 15 minutes
+  message: { message: "Too many institution applications from this IP. Please try again after 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 const writeLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 120, // Limit to 120 write operations per minute per user/IP
@@ -84,8 +96,8 @@ const writeLimiter = rateLimit({
 
 // Middleware
 const allowedOrigins = [
-  process.env.FRONTEND_URL,
-  "http://localhost:3001",
+  new URL(validatedFrontendUrl).origin,
+  ...(process.env.NODE_ENV !== "production" ? ["http://localhost:3001"] : []),
 ].filter(Boolean);
 
 app.use(
@@ -150,9 +162,12 @@ app.use("/api/languages", writeLimiter);
 app.use("/api/marks", writeLimiter);
 app.use("/api/stages", writeLimiter);
 app.use("/api/chest-ranges", writeLimiter);
+app.use("/api/institutions/apply", publicApplicationLimiter);
+app.use("/api/institutions", writeLimiter);
 
 // Routes
 app.use("/api/auth", require("./routes/authRoutes"));
+app.use("/api/institutions", require("./routes/institutionRoutes"));
 app.use("/api/participants", require("./routes/participantRoutes"));
 app.use("/api/teams", require("./routes/teamRoutes"));
 app.use("/api/groups", require("./routes/groupRoutes"));

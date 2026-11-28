@@ -19,7 +19,10 @@ const getGroups = async (req, res) => {
     // Aggregate member counts
     const groupsWithCounts = await Promise.all(
       groups.map(async (group) => {
-        const memberCount = await Participant.countDocuments({ groupId: group._id });
+        const memberCount = await Participant.countDocuments({
+          ...Participant.OFFICIAL_FILTER,
+          groupId: group._id,
+        });
         return { ...group, memberCount };
       })
     );
@@ -88,14 +91,14 @@ const getGroupParticipants = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const [participants, total] = await Promise.all([
-      Participant.find({ groupId: id })
+      Participant.find({ ...Participant.OFFICIAL_FILTER, groupId: id })
         .select("-image")
         .populate("teamId", "name")
         .populate("programs", "name language")
         .skip(skip)
         .limit(limit)
         .lean(),
-      Participant.countDocuments({ groupId: id }),
+      Participant.countDocuments({ ...Participant.OFFICIAL_FILTER, groupId: id }),
     ]);
 
     res.json({

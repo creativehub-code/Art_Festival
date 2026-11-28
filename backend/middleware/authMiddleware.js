@@ -61,4 +61,6 @@ const restrictTo = (...roles) => {
   };
 };
 
-module.exports = { protect, restrictTo };
+const { protectInstitution } = require("./institutionAuthMiddleware");
+
+module.exports = { protect, restrictTo, protectInstitution };

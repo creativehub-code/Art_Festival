@@ -2,8 +2,8 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { apiRequest, API_BASE_URL } from '@/lib/api';
-import { Trash2, Plus, X, User, Users, Flag, Save, Layers, Grid, FileText, Globe, Image, Upload, Search, ChevronDown, List, MoreVertical, Calendar, AlertTriangle, Edit } from 'lucide-react';
-import { useGroups, useTeams, usePrograms, useParticipants, usePaginatedParticipants, useInvalidate } from '@/lib/queries';
+import { Trash2, Plus, X, User, Users, Flag, Save, Layers, Grid, FileText, Globe, Image, Upload, Search, ChevronDown, List, MoreVertical, Calendar, AlertTriangle, Edit, Building2, CheckCircle2, Clock } from 'lucide-react';
+import { useGroups, useTeams, usePrograms, useParticipants, usePaginatedParticipants, useInstitutions, useInvalidate } from '@/lib/queries';
 import ToastContainer from '@/components/ToastContainer';
 import ConfirmModal from '@/components/ConfirmModal';
 import { useToast } from '@/lib/useToast';
@@ -33,7 +33,17 @@ const ParticipantRow = React.memo(({ p, index, displayIndex, hoveredParticipant,
                         onError={(e) => { e.currentTarget.style.display = 'none'; }}
                     />
                 </div>
-                <span className="font-semibold text-gray-200">{p.name}</span>
+                <div className="flex flex-col min-w-0">
+                    <span className="font-semibold text-gray-200">{p.name}</span>
+                    {p.institutionId && (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-purple-300 font-mono mt-0.5">
+                            <Building2 size={10} className="text-purple-400" />
+                            {typeof p.institutionId === 'object'
+                                ? p.institutionId.code || p.institutionId.name
+                                : 'Institution'}
+                        </span>
+                    )}
+                </div>
 
             </div>
             </td>
@@ -159,8 +169,12 @@ export default function ParticipantsPage() {
   const [search, setSearch] = useState('');
   const [filterGroupId, setFilterGroupId] = useState('');
   const [filterTeamId, setFilterTeamId] = useState('');
+  const [filterInstitutionId, setFilterInstitutionId] = useState('');
 
-  const { data: paginatedData } = usePaginatedParticipants(currentPage, itemsPerPage, filterGroupId, filterTeamId, search);
+  const { data: instResponse } = useInstitutions('', 1, 100);
+  const institutions = instResponse?.data || [];
+
+  const { data: paginatedData } = usePaginatedParticipants(currentPage, itemsPerPage, filterGroupId, filterTeamId, search, filterInstitutionId);
   const participants = paginatedData?.data || [];
   const backendTotal = paginatedData?.total || 0;
   const backendTotalPages = paginatedData?.pages || 1;
@@ -181,6 +195,85 @@ export default function ParticipantsPage() {
   const [createPartnerResults, setCreatePartnerResults] = useState<any[]>([]);
   const [isSearchingCreatePartner, setIsSearchingCreatePartner] = useState(false);
   const [createGroupPartners, setCreateGroupPartners] = useState<Record<string, Array<{ _id: string; name: string; chestNumber: string }>>>({});
+
+  // Admin Institution Approval Queue State
+  const [activeTab, setActiveTab] = useState<'official' | 'pending'>('official');
+  const [pendingParticipants, setPendingParticipants] = useState<any[]>([]);
+  const [pendingTotal, setPendingTotal] = useState(0);
+  const [pendingLoading, setPendingLoading] = useState(false);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [rejectModalParticipant, setRejectModalParticipant] = useState<any | null>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+
+  const fetchPendingParticipants = React.useCallback(async () => {
+    try {
+      setPendingLoading(true);
+      const params = new URLSearchParams({ limit: '100' });
+      if (filterGroupId) params.set('groupId', filterGroupId);
+      if (filterInstitutionId) params.set('institutionId', filterInstitutionId);
+      if (search.trim()) params.set('search', search.trim());
+      const res = await apiRequest(`/participants/pending?${params.toString()}`);
+      setPendingParticipants(res.data || []);
+      setPendingTotal(res.total || 0);
+    } catch (e: any) {
+      console.error('Failed to fetch pending participants:', e);
+    } finally {
+      setPendingLoading(false);
+    }
+  }, [filterGroupId, filterInstitutionId, search]);
+
+  useEffect(() => {
+    fetchPendingParticipants();
+  }, [fetchPendingParticipants]);
+
+  const handleApprovePending = async (p: any) => {
+    try {
+      setApprovingId(p._id);
+      const res = await apiRequest(`/participants/${p._id}/approve`, 'POST');
+      addToast({
+        title: 'Participant Approved',
+        message: res.message || `${p.name} approved and assigned Chest #${res.participant?.chestNumber}`,
+        type: 'success',
+      });
+      await fetchPendingParticipants();
+      invalidateParticipants();
+      invalidateChestRanges();
+      invalidateTeams();
+      invalidateGroups();
+      (p.programs || []).forEach((prog: any) => invalidateProgramParticipants(prog._id || prog));
+    } catch (e: any) {
+      addToast({ title: 'Approval Failed', message: e.message || 'Failed to approve participant', type: 'error' });
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
+  const handleRejectPending = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectModalParticipant) return;
+    const reason = rejectionReason.trim();
+    if (!reason) {
+      addToast({ title: 'Reason Required', message: 'Please enter a rejection reason.', type: 'warning' });
+      return;
+    }
+    try {
+      setRejectingId(rejectModalParticipant._id);
+      await apiRequest(`/participants/${rejectModalParticipant._id}/reject`, 'POST', { reason });
+      addToast({
+        title: 'Submission Rejected',
+        message: `${rejectModalParticipant.name} has been rejected.`,
+        type: 'info',
+      });
+      setRejectModalParticipant(null);
+      setRejectionReason('');
+      await fetchPendingParticipants();
+    } catch (e: any) {
+      addToast({ title: 'Rejection Failed', message: e.message || 'Failed to reject participant', type: 'error' });
+    } finally {
+      setRejectingId(null);
+    }
+  };
 
   useEffect(() => {
     const selectedProg = programs.find(p => p._id === form.programId);
@@ -543,7 +636,7 @@ export default function ParticipantsPage() {
   // Reset to page 1 when search or filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, filterGroupId, filterTeamId]);
+  }, [search, filterGroupId, filterTeamId, filterInstitutionId]);
 
   const paginatedParticipants = participants;
 
@@ -563,6 +656,38 @@ export default function ParticipantsPage() {
         >
           {showCreateForm ? <X size={18} /> : <Plus size={18} />}
           {showCreateForm ? 'Close Form' : 'Add Participant'}
+        </button>
+      </div>
+
+      {/* View Switcher Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('official')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+            activeTab === 'official'
+              ? 'bg-purple-600/25 border border-purple-500/40 text-purple-200'
+              : 'bg-white/[0.03] border border-white/[0.06] text-gray-400 hover:text-white'
+          }`}
+        >
+          <Users size={14} />
+          <span>Official Participants</span>
+          <span className="px-2 py-0.5 rounded-full bg-black/30 text-[11px] font-mono">{backendTotal}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('pending')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+            activeTab === 'pending'
+              ? 'bg-amber-500/20 border border-amber-500/40 text-amber-200'
+              : 'bg-white/[0.03] border border-white/[0.06] text-gray-400 hover:text-white'
+          }`}
+        >
+          <Clock size={14} />
+          <span>Pending Institution Approvals</span>
+          <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${pendingTotal > 0 ? 'bg-amber-500/30 text-amber-200' : 'bg-black/30 text-gray-400'}`}>
+            {pendingTotal}
+          </span>
         </button>
       </div>
 
@@ -1011,7 +1136,7 @@ export default function ParticipantsPage() {
                  onChange={(val: string) => setFilterGroupId(val)}
                  options={groups.map(g => ({ value: g._id, label: g.name }))}
                  placeholder="All Groups"
-                 className="w-full md:w-48 text-sm"
+                 className="w-full md:w-44 text-sm"
                  icon={Users}
              />
              <CustomSelect 
@@ -1019,8 +1144,16 @@ export default function ParticipantsPage() {
                  onChange={(val: string) => setFilterTeamId(val)}
                  options={teams.map(t => ({ value: t._id, label: t.name }))}
                  placeholder="All Teams"
-                 className="w-full md:w-48 text-sm"
+                 className="w-full md:w-44 text-sm"
                  icon={Flag}
+             />
+             <CustomSelect 
+                 value={filterInstitutionId}
+                 onChange={(val: string) => setFilterInstitutionId(val)}
+                 options={institutions.map((inst: any) => ({ value: inst._id, label: `${inst.name} (${inst.code})` }))}
+                 placeholder="All Institutions"
+                 className="w-full md:w-52 text-sm"
+                 icon={Building2}
              />
              <div className="relative w-full md:w-64">
                  <input 
@@ -1036,6 +1169,101 @@ export default function ParticipantsPage() {
          </div>
       </div>
 
+      {/* Pending Institution Approvals Queue */}
+      {activeTab === 'pending' ? (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <Clock size={18} className="text-amber-400" />
+                <span>Pending Institution Registrations</span>
+                <span className="text-gray-500 text-sm font-normal">({pendingTotal})</span>
+              </h2>
+              <p className="text-xs text-gray-400 mt-0.5">
+                Review submissions before allocating Chest Numbers and admitting to the official list.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchPendingParticipants}
+              className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 cursor-pointer"
+            >
+              Refresh Queue
+            </button>
+          </div>
+
+          {pendingLoading ? (
+            <div className="p-12 text-center bg-[#0F1120]/50 rounded-3xl border border-white/[0.07] text-gray-400 text-sm">
+              Loading pending submissions...
+            </div>
+          ) : pendingParticipants.length === 0 ? (
+            <div className="p-14 text-center bg-[#0F1120]/50 rounded-3xl border border-dashed border-white/[0.07]">
+              <CheckCircle2 size={36} className="mx-auto text-emerald-400/50 mb-3" />
+              <h3 className="text-lg font-bold text-white">No Pending Submissions</h3>
+              <p className="text-xs text-gray-400 mt-1">All institution participant submissions have been reviewed.</p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {pendingParticipants.map((p: any) => (
+                <div
+                  key={p._id}
+                  className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center px-6 py-4 bg-[#131629] border border-white/[0.06] border-l-2 border-l-amber-500 rounded-xl"
+                >
+                  <div className="md:col-span-3 min-w-0">
+                    <p className="font-semibold text-white text-sm truncate">{p.name}</p>
+                    <p className="text-[11px] text-amber-300/90 mt-0.5 flex items-center gap-1">
+                      <Building2 size={11} />
+                      <span className="truncate">
+                        {p.institutionId?.name || 'Institution'} ({p.institutionId?.code || 'N/A'})
+                      </span>
+                    </p>
+                  </div>
+                  <div className="md:col-span-2 text-xs text-gray-300">
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25 text-amber-300 font-semibold">
+                      {p.groupId?.name || 'No Group'}
+                    </span>
+                  </div>
+                  <div className="md:col-span-2 text-xs text-gray-400">
+                    {p.teamId?.name || 'No Team'}
+                  </div>
+                  <div className="md:col-span-3 flex flex-wrap gap-1">
+                    {p.programs?.length > 0 ? (
+                      p.programs.map((prog: any) => (
+                        <span key={prog._id || prog} className="text-[11px] bg-white/5 text-gray-300 px-2 py-0.5 rounded border border-white/10">
+                          {prog.name || 'Program'}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-xs text-gray-500 italic">No programs</span>
+                    )}
+                  </div>
+                  <div className="md:col-span-2 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={approvingId === p._id}
+                      onClick={() => handleApprovePending(p)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                    >
+                      {approvingId === p._id ? 'Approving...' : 'Approve'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRejectModalParticipant(p);
+                        setRejectionReason('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/30 text-rose-300 text-xs font-bold cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Participant List (Table) */}
       {/* Participant List (Table & Mobile Cards) */}
       {paginatedParticipants.length === 0 ? (
@@ -1116,9 +1344,19 @@ export default function ParticipantsPage() {
                       onError={(e) => { e.currentTarget.style.display = 'none'; }}
                     />
                   </div>
-                  <span className="font-semibold text-gray-200 group-hover:text-white transition-colors text-sm truncate uppercase tracking-tight">
-                    {p.name}
-                  </span>
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-semibold text-gray-200 group-hover:text-white transition-colors text-sm truncate uppercase tracking-tight">
+                      {p.name}
+                    </span>
+                    {p.institutionId && (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-purple-300 font-mono">
+                        <Building2 size={10} className="text-purple-400" />
+                        {typeof p.institutionId === 'object'
+                          ? p.institutionId.code || p.institutionId.name
+                          : 'Institution'}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Group Badge */}
@@ -1179,6 +1417,14 @@ export default function ParticipantsPage() {
                         </span>
                         <h3 className="text-white font-bold text-lg leading-tight truncate">{p.name}</h3>
                         <p className="text-gray-400 text-sm">Chest #{p.chestNumber}</p>
+                        {p.institutionId && (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-purple-300 font-mono">
+                            <Building2 size={10} className="text-purple-400" />
+                            {typeof p.institutionId === 'object'
+                              ? p.institutionId.code || p.institutionId.name
+                              : 'Institution'}
+                          </span>
+                        )}
                         
                         <button 
                             onClick={() => setViewParticipant(p)}
@@ -1417,6 +1663,8 @@ export default function ParticipantsPage() {
             </div>
         </div>
     )}
+      </>
+      )}
       {/* View Participant Modal */}
       {viewParticipant && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4 backdrop-blur-sm" onClick={() => setViewParticipant(null)}>
@@ -1486,6 +1734,14 @@ export default function ParticipantsPage() {
                              <div className="flex flex-wrap gap-4 justify-center md:justify-start text-sm text-gray-300">
                                 <span className="flex items-center gap-1.5"><Flag size={14} className="text-purple-400" /> {viewParticipant.teamId?.name || 'No Team'}</span>
                                 <span className="flex items-center gap-1.5"><Layers size={14} className="text-indigo-400" /> {viewParticipant.groupId?.name || 'No Group'}</span>
+                                {viewParticipant.institutionId && (
+                                  <span className="flex items-center gap-1.5 text-purple-300">
+                                    <Building2 size={14} className="text-purple-400" />
+                                    {typeof viewParticipant.institutionId === 'object'
+                                      ? `${viewParticipant.institutionId.name} (${viewParticipant.institutionId.code})`
+                                      : 'Institution Enrolled'}
+                                  </span>
+                                )}
                              </div>
                         </div>
                     </div>
@@ -2078,6 +2334,62 @@ export default function ParticipantsPage() {
         onConfirm={confirmDeleteParticipant}
         onCancel={() => setDeleteConfirmId(null)}
       />
+
+      {/* Reject Pending Participant Modal */}
+      {rejectModalParticipant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <form
+            onSubmit={handleRejectPending}
+            className="bg-[#131629] border border-white/10 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h3 className="text-base font-bold text-white">Reject Submission</h3>
+              <button
+                type="button"
+                onClick={() => setRejectModalParticipant(null)}
+                className="text-gray-400 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-xs text-gray-300">
+              Rejecting <strong className="text-white">{rejectModalParticipant.name}</strong> from{' '}
+              <span className="text-purple-300">{rejectModalParticipant.institutionId?.name || 'Institution'}</span>.
+              No chest number will be allocated.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                Rejection Reason *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                placeholder="Enter reason visible to the institution..."
+                className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-white text-xs focus:outline-none focus:border-rose-500"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRejectModalParticipant(null)}
+                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-gray-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={rejectingId === rejectModalParticipant._id}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-xs font-bold text-white"
+              >
+                {rejectingId === rejectModalParticipant._id ? 'Rejecting...' : 'Confirm Reject'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );

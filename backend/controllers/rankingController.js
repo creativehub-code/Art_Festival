@@ -27,7 +27,7 @@ const getIndividualRankings = async (req, res) => {
     if (limit < 1) return res.status(400).json({ message: "Limit must be 1 or greater" });
     if (limit > 200) limit = 200;
 
-    const filter = {};
+    const filter = { ...Participant.OFFICIAL_FILTER };
 
     if (groupId && groupId !== "All" && groupId !== "") {
       const mongoose = require("mongoose");

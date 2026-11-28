@@ -181,9 +181,9 @@ export const useParticipants = () => {
   });
 };
 
-export const usePaginatedParticipants = (page: number = 1, limit: number = 50, groupId?: string, teamId?: string, search?: string) => {
+export const usePaginatedParticipants = (page: number = 1, limit: number = 50, groupId?: string, teamId?: string, search?: string, institutionId?: string) => {
   return useQuery({
-    queryKey: ['paginatedParticipants', page, limit, groupId, teamId, search],
+    queryKey: ['paginatedParticipants', page, limit, groupId, teamId, search, institutionId],
     queryFn: async () => {
       const params = new URLSearchParams({
         page: page.toString(),
@@ -192,6 +192,7 @@ export const usePaginatedParticipants = (page: number = 1, limit: number = 50, g
       if (groupId) params.append('groupId', groupId);
       if (teamId) params.append('teamId', teamId);
       if (search) params.append('search', search);
+      if (institutionId) params.append('institutionId', institutionId);
 
       const data = await apiRequest(`/participants?${params.toString()}`);
       return data;
@@ -453,6 +454,15 @@ export const useInvalidate = () => {
     invalidateChestRanges: () => {
       queryClient.invalidateQueries({ queryKey: ['chestRanges'] });
       queryClient.invalidateQueries({ queryKey: ['nextChestNumber'] });
+    },
+    invalidateInstitutionApplications: () => {
+      queryClient.invalidateQueries({ queryKey: ['institutionApplications'] });
+    },
+    invalidateInstitutions: () => {
+      queryClient.invalidateQueries({ queryKey: ['institutions'] });
+    },
+    invalidateSettings: () => {
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
     }
   };
 };
@@ -479,5 +489,67 @@ export const useGroupNextChestNumber = (groupId: string | null) => {
       return res?.data || null;
     },
     enabled: !!groupId,
+  });
+};
+
+// --- INSTITUTION MANAGEMENT HOOKS ---
+
+export const useInstitutionApplications = (
+  status: string = 'all',
+  search: string = '',
+  page: number = 1,
+  limit: number = 20
+) => {
+  return useQuery<{
+    data: any[];
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+    counts: { all: number; pending: number; approved: number; rejected: number };
+  }>({
+    queryKey: ['institutionApplications', status, search, page, limit],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        status,
+        page: String(page),
+        limit: String(limit),
+        ...(search ? { search } : {}),
+      });
+      const res = await apiRequest(`/institutions/applications?${params.toString()}`);
+      return (
+        res || {
+          data: [],
+          pagination: { page: 1, limit: 20, total: 0, totalPages: 1 },
+          counts: { all: 0, pending: 0, approved: 0, rejected: 0 },
+        }
+      );
+    },
+    staleTime: 15 * 1000,
+  });
+};
+
+export const useInstitutions = (
+  search: string = '',
+  page: number = 1,
+  limit: number = 50
+) => {
+  return useQuery<{
+    data: any[];
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+  }>({
+    queryKey: ['institutions', search, page, limit],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(limit),
+        ...(search ? { search } : {}),
+      });
+      const res = await apiRequest(`/institutions?${params.toString()}`);
+      return (
+        res || {
+          data: [],
+          pagination: { page: 1, limit: 50, total: 0, totalPages: 1 },
+        }
+      );
+    },
+    staleTime: 30 * 1000,
   });
 };

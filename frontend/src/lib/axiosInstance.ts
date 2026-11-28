@@ -21,7 +21,14 @@ axiosInstance.interceptors.request.use(
   async (config) => {
     if (typeof window !== 'undefined') {
       const isMutation = ['post', 'put', 'patch', 'delete'].includes(config.method?.toLowerCase() || '');
-      if (isMutation) {
+      const isCsrfExempt =
+        typeof config.url === 'string' &&
+        (config.url.replace(/\/+$/, '') === '/institutions/apply' ||
+          config.url.startsWith('/institutions/apply/') ||
+          config.url.startsWith('/institutions/portal/verify-link') ||
+          config.url.startsWith('/institutions/portal/request-otp') ||
+          config.url.startsWith('/institutions/portal/verify-otp'));
+      if (isMutation && !isCsrfExempt) {
         let csrfToken = localStorage.getItem('csrfToken');
         if (!csrfToken) {
           try {
@@ -77,13 +84,14 @@ axiosInstance.interceptors.response.use(
       }
     }
 
-    // If 401, clear non-sensitive state and redirect to login
+    // If 401, clear non-sensitive state and redirect to login (scoped to admin/judge routes, avoiding interference with institution portal)
     if (error.response && error.response.status === 401) {
       if (typeof window !== 'undefined') {
-        localStorage.removeItem('user');
-        localStorage.removeItem('role');
-        // Prevent redirect loop if already on login page
-        if (!window.location.pathname.startsWith('/login')) {
+        const pathname = window.location.pathname;
+        // Only clear Admin/Judge local state and redirect if not on login or institution portal routes
+        if (!pathname.startsWith('/login') && !pathname.startsWith('/institution')) {
+          localStorage.removeItem('user');
+          localStorage.removeItem('role');
           window.location.href = '/login';
         }
       }

@@ -18,8 +18,18 @@ const setCsrfToken = (req, res) => {
 // 2. Validate the CSRF token on state-changing requests
 const validateCsrf = (req, res, next) => {
   // Exempt specific routes where the user hasn't authenticated yet
-  const skipRoutes = ["/api/auth/login", "/api/auth/setup"];
-  if (skipRoutes.includes(req.path)) {
+  const skipRoutes = [
+    "/api/auth/login",
+    "/api/auth/setup",
+    "/api/institutions/apply",
+    "/api/institutions/apply/request-otp",
+    "/api/institutions/apply/verify-otp",
+    "/api/institutions/portal/verify-link",
+    "/api/institutions/portal/request-otp",
+    "/api/institutions/portal/verify-otp",
+  ];
+  const normalizedPath = req.path.length > 1 ? req.path.replace(/\/+$/, "") : req.path;
+  if (skipRoutes.includes(normalizedPath)) {
     return next();
   }
 

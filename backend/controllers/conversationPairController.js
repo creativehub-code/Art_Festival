@@ -41,8 +41,11 @@ const createPair = async (req, res) => {
       }
     }
 
-    // ── 3. Fetch all participants ─────────────────────────────────────────────
-    const participants = await Participant.find({ _id: { $in: participantIds } }).select("name chestNumber teamId groupId");
+    // ── 3. Fetch all official (approved) participants ─────────────────────────
+    const participants = await Participant.find({
+      ...Participant.OFFICIAL_FILTER,
+      _id: { $in: participantIds },
+    }).select("name chestNumber teamId groupId");
 
     if (participants.length !== participantIds.length) {
       return res.status(404).json({ message: "One or more participants not found" });

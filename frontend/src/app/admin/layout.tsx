@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { Users, LayoutGrid, Award, Calendar, FileText, LogOut, CheckSquare, PanelLeftClose, PanelLeftOpen, BarChart3, Shield, UsersRound, Gavel, BookOpen, Plus, Menu, X, Layers, Hash, Settings, ChevronDown } from 'lucide-react';
+import { Users, LayoutGrid, Award, Calendar, FileText, LogOut, CheckSquare, PanelLeftClose, PanelLeftOpen, BarChart3, Shield, UsersRound, Gavel, BookOpen, Plus, Menu, X, Layers, Hash, Settings, ChevronDown, Building2 } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -106,6 +106,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           {/* Navigation */}
           <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto no-scrollbar">
             <NavLink href="/admin/dashboard" icon={<LayoutGrid size={18}/>} isSidebarOpen={isSidebarOpen}>Dashboard</NavLink>
+            <NavLink href="/admin/institutions" icon={<Building2 size={18}/>} isSidebarOpen={isSidebarOpen}>Institutions</NavLink>
             <NavLink href="/admin/participants" icon={<Users size={18}/>} isSidebarOpen={isSidebarOpen}>Participants</NavLink>
             <NavLink href="/admin/teams" icon={<Shield size={18}/>} isSidebarOpen={isSidebarOpen}>Teams</NavLink>
             <NavLink href="/admin/groups" icon={<UsersRound size={18}/>} isSidebarOpen={isSidebarOpen}>Groups</NavLink>
@@ -172,6 +173,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 >
                   <Shield size={16} className="text-indigo-400" />
                   <span>Teams</span>
+                </Link>
+
+                <Link
+                  href="/admin/institutions"
+                  onClick={() => setIsThreeDotMenuOpen(false)}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                    pathname === '/admin/institutions' ? 'bg-purple-600/20 text-purple-400 border border-purple-500/30' : 'text-gray-300 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <Building2 size={16} className="text-amber-400" />
+                  <span>Institutions</span>
                 </Link>
 
                 <Link

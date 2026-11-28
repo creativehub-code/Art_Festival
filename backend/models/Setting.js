@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { applyTxSessionGuard } = require("../utils/txSessionGuard");
 
 const settingSchema = new mongoose.Schema(
   {
@@ -14,10 +15,17 @@ const settingSchema = new mongoose.Schema(
       type: Number,
       default: 1,
     },
+    institutionRegistrationOpen: {
+      type: Boolean,
+      default: true,
+    },
   },
   {
     timestamps: true,
   },
 );
 
+applyTxSessionGuard(settingSchema);
+
 module.exports = mongoose.model("Setting", settingSchema);
+

@@ -17,7 +17,10 @@ const getTeams = async (req, res) => {
     // Aggregate member counts
     const teamsWithCounts = await Promise.all(
       teams.map(async (team) => {
-        const memberCount = await Participant.countDocuments({ teamId: team._id });
+        const memberCount = await Participant.countDocuments({
+          ...Participant.OFFICIAL_FILTER,
+          teamId: team._id,
+        });
         return { ...team, memberCount };
       })
     );
@@ -32,7 +35,10 @@ const getTeamById = async (req, res) => {
   try {
     const team = await Team.findById(req.params.id).lean();
     if (!team) return res.status(404).json({ message: "Team not found" });
-    const memberCount = await Participant.countDocuments({ teamId: team._id });
+    const memberCount = await Participant.countDocuments({
+      ...Participant.OFFICIAL_FILTER,
+      teamId: team._id,
+    });
     res.json({ ...team, memberCount });
   } catch (error) {
     sendError(res, 500, "Failed to retrieve team", error);
@@ -116,14 +122,14 @@ const getTeamParticipants = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const [participants, total] = await Promise.all([
-      Participant.find({ teamId: id })
+      Participant.find({ ...Participant.OFFICIAL_FILTER, teamId: id })
         .select("-image")
         .populate("groupId", "name")
         .populate("programs", "name language")
         .skip(skip)
         .limit(limit)
         .lean(),
-      Participant.countDocuments({ teamId: id }),
+      Participant.countDocuments({ ...Participant.OFFICIAL_FILTER, teamId: id }),
     ]);
 
     res.json({
@@ -137,6 +143,18 @@ const getTeamParticipants = async (req, res) => {
   }
 };
 
+const getPublicStats = async (req, res) => {
+  try {
+    const [participantsCount, teamsCount] = await Promise.all([
+      Participant.countDocuments(Participant.OFFICIAL_FILTER),
+      Team.countDocuments(),
+    ]);
+    res.json({ participantsCount, teamsCount });
+  } catch (error) {
+    sendError(res, 500, "Failed to retrieve public stats", error);
+  }
+};
+
 module.exports = {
   getTeams,
   getTeamById,
@@ -145,5 +163,6 @@ module.exports = {
   deleteTeam,
   getTeamLeaderboard,
   getTeamParticipants,
+  getPublicStats,
 };
 

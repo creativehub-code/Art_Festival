@@ -194,6 +194,7 @@ const getPrograms = async (req, res) => {
 
     // 4. Participant counts per program — single aggregation, no N+1
     const participantCounts = await Participant.aggregate([
+      { $match: Participant.OFFICIAL_FILTER },
       { $unwind: '$programs' },
       { $group: { _id: '$programs', participantCount: { $sum: 1 } } },
     ]);
@@ -687,7 +688,7 @@ const getProgramParticipants = async (req, res) => {
       return res.status(404).json({ message: "Program not found" });
     }
 
-    const query = { programs: programId };
+    const query = { ...Participant.OFFICIAL_FILTER, programs: programId };
     if (program.groupId) {
       query.groupId = program.groupId;
     }
@@ -793,7 +794,7 @@ const updateDisplayOrder = async (req, res) => {
       } else {
         // For individual programs, validate that IDs belong to participants of this program
         const participantIds = customJudgeDisplayOrder.map(id => new mongoose.Types.ObjectId(id));
-        const query = { _id: { $in: participantIds }, programs: id };
+        const query = { ...Participant.OFFICIAL_FILTER, _id: { $in: participantIds }, programs: id };
         if (program.groupId) query.groupId = program.groupId;
         const foundParticipants = await Participant.find(query).select('_id');
         if (foundParticipants.length !== participantIds.length) {

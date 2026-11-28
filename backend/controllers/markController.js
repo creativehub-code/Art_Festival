@@ -9,6 +9,7 @@ const Program = require("../models/Program");
 const Setting = require("../models/Setting");
 const ProgramResult = require("../models/ProgramResult");
 const ConversationPair = require("../models/ConversationPair");
+const Institution = require("../models/Institution");
 const { updateGoogleSheet } = require("../utils/googleSheets");
 const sendError = require("../utils/errorResponse");
 const sseManager = require("../utils/sseManager");
@@ -124,6 +125,24 @@ const submitMark = async (req, res) => {
     const participant = await Participant.findById(participantId);
     if (!participant) {
       return res.status(404).json({ message: "Participant not found" });
+    }
+    if (
+      participant.registrationStatus === "pending" ||
+      participant.registrationStatus === "rejected"
+    ) {
+      return res.status(400).json({
+        message: "Cannot submit marks for a participant that is not approved.",
+      });
+    }
+    if (participant.institutionId) {
+      const inst = await Institution.findById(participant.institutionId)
+        .select("_id isActive deletionStatus")
+        .lean();
+      if (!inst || !inst.isActive || (inst.deletionStatus && inst.deletionStatus !== "none")) {
+        return res.status(409).json({
+          message: "Cannot submit marks: participant's institution is inactive or undergoing deletion.",
+        });
+      }
     }
     if (!participant.programs.some(p => p.toString() === programId.toString())) {
       return res.status(400).json({ 
@@ -357,16 +376,34 @@ const submitBatchMarks = async (req, res) => {
 
     const participantIds = Array.from(marksByParticipant.keys());
 
-    // Verify all participants exist and belong to this program
+    // Verify all participants exist, are official (approved), and belong to this program
     const participants = await Participant.find({
+      ...Participant.OFFICIAL_FILTER,
       _id: { $in: participantIds },
       programs: programId,
-    }).select("_id name chestNumber teamId");
+    }).select("_id name chestNumber teamId institutionId");
 
     if (participants.length !== participantIds.length) {
       return res.status(400).json({
         message: "One or more participants are invalid or not registered for this program.",
       });
+    }
+
+    const instIds = Array.from(
+      new Set(participants.map((p) => p.institutionId?.toString()).filter(Boolean))
+    );
+    if (instIds.length > 0) {
+      const instDocs = await Institution.find({ _id: { $in: instIds } })
+        .select("_id isActive deletionStatus")
+        .lean();
+      if (
+        instDocs.length !== instIds.length ||
+        instDocs.some((i) => !i.isActive || (i.deletionStatus && i.deletionStatus !== "none"))
+      ) {
+        return res.status(409).json({
+          message: "Cannot submit batch marks: one or more participants belong to an inactive or deleting institution.",
+        });
+      }
     }
 
     let savedCount = 0;
@@ -1822,6 +1859,7 @@ const getReviewPrograms = async (req, res) => {
 
     // 2. Participant counts per program — single aggregation, no N+1
     const participantCounts = await Participant.aggregate([
+      { $match: Participant.OFFICIAL_FILTER },
       { $unwind: '$programs' },
       { $group: { _id: '$programs', participantCount: { $sum: 1 } } },
     ]);
@@ -1900,8 +1938,11 @@ const getReviewProgramDetail = async (req, res) => {
     const search = (req.query.search || '').trim();
     const skip = (page - 1) * limit;
 
-    // Build query: participants registered for this program + optional text search
-    const participantQuery = { programs: new mongoose.Types.ObjectId(programId) };
+    // Build query: official participants registered for this program + optional text search
+    const participantQuery = {
+      ...Participant.OFFICIAL_FILTER,
+      programs: new mongoose.Types.ObjectId(programId),
+    };
     if (search) {
       participantQuery.$or = [
         { name:        { $regex: search, $options: 'i' } },

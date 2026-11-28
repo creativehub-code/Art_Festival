@@ -114,7 +114,11 @@ async function protectExistingGroupParticipants(
   endNumber,
   session = null
 ) {
-  const query = Participant.find({ groupId }).select("name chestNumber");
+  const query = Participant.find({
+    groupId,
+    chestNumber: { $type: "string" },
+    registrationStatus: { $nin: ["pending", "rejected"] },
+  }).select("name chestNumber");
   if (session) query.session(session);
   const participants = await query;
 
@@ -151,6 +155,8 @@ async function protectOtherGroupParticipants(
 ) {
   const query = Participant.find({
     groupId: { $ne: groupId },
+    chestNumber: { $type: "string" },
+    registrationStatus: { $nin: ["pending", "rejected"] },
   }).select("name chestNumber groupId").populate("groupId", "name");
 
   if (session) query.session(session);
@@ -194,7 +200,7 @@ async function findNextAvailableChestNumber(groupId, session = null) {
   const { startNumber, endNumber } = config;
 
   // 1. Fetch all currently assigned chest numbers across ALL participants
-  const partQuery = Participant.find().select("chestNumber");
+  const partQuery = Participant.find({ chestNumber: { $type: "string" } }).select("chestNumber");
   if (session) partQuery.session(session);
   const participants = await partQuery;
 

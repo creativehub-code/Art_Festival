@@ -13,10 +13,12 @@ const {
   findNextAvailableChestNumber,
   validateChestNumberForGroup,
 } = require("../utils/chestNumberUtils");
-const { withTransactionRetry } = require("../utils/transactionRetry");
-
-// Mutex identifier for chest range modifications
-const CHEST_RANGE_MUTEX = "CHEST_RANGE_MUTEX";
+const {
+  withDistributedLock,
+  CHEST_RANGE_MUTEX,
+  LockAcquisitionTimeoutError,
+  LockOwnershipLostError,
+} = require("../utils/distributedLock");
 
 /**
  * @desc    Get all configured chest number ranges with live utilization stats
@@ -34,6 +36,7 @@ const getRanges = async (req, res) => {
       ranges.map(async (range) => {
         const totalCapacity = range.endNumber - range.startNumber + 1;
         const assignedCount = await Participant.countDocuments({
+          ...Participant.OFFICIAL_FILTER,
           groupId: range.groupId?._id || range.groupId,
         });
 
@@ -83,7 +86,10 @@ const getRangeByGroup = async (req, res) => {
 
     const targetGroupId = range.groupId?._id || range.groupId;
     const totalCapacity = range.endNumber - range.startNumber + 1;
-    const assignedCount = await Participant.countDocuments({ groupId: targetGroupId });
+    const assignedCount = await Participant.countDocuments({
+      ...Participant.OFFICIAL_FILTER,
+      groupId: targetGroupId,
+    });
 
     res.json({
       success: true,
@@ -164,70 +170,50 @@ const createOrUpdateRange = async (req, res) => {
     return res.status(404).json({ message: "Category group not found" });
   }
 
-  // Acquire global range modification mutex with bounded lease
-  const workerToken = crypto.randomUUID();
-  let acquired = false;
-  let fencingToken = 0;
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const lockResult = await SystemLock.acquireLock(
-      CHEST_RANGE_MUTEX,
-      workerToken,
-      30000,
-      groupId
-    );
-    if (lockResult.acquired) {
-      acquired = true;
-      fencingToken = lockResult.fencingToken;
-      break;
-    }
-    // Exponential backoff if locked
-    await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
-  }
-
-  if (!acquired) {
-    return res.status(409).json({
-      message:
-        "Another range modification is currently in progress. Please retry in a few seconds.",
-    });
-  }
-
   try {
-    // 1. Validate global non-overlap against all other groups
-    await checkGlobalNonOverlap(groupId, startInt, endInt);
+    const updatedConfig = await withDistributedLock(
+      CHEST_RANGE_MUTEX,
+      async (lockHandle) => {
+        return lockHandle.runTransaction("createOrUpdateRange", async (session) => {
+          // 1. Validate global non-overlap against all other groups
+          await checkGlobalNonOverlap(groupId, startInt, endInt, session);
 
-    // 2. Validate that existing participants in this group are not orphaned
-    await protectExistingGroupParticipants(groupId, startInt, endInt);
+          // 2. Validate that existing participants in this group are not orphaned
+          await protectExistingGroupParticipants(groupId, startInt, endInt, session);
 
-    // 3. Validate that proposed range does not collide with participants in other groups
-    await protectOtherGroupParticipants(groupId, startInt, endInt);
+          // 3. Validate that proposed range does not collide with participants in other groups
+          await protectOtherGroupParticipants(groupId, startInt, endInt, session);
 
-    // 4. Atomic upsert under multi-document transaction retry
-    let updatedConfig;
-
-    await withTransactionRetry("createOrUpdateRange", async (session) => {
-      updatedConfig = await ChestNumberConfig.findOneAndUpdate(
-        { groupId },
-        {
-          $set: {
-            groupId,
-            startNumber: startInt,
-            endNumber: endInt,
-            isActive: isActive !== undefined ? Boolean(isActive) : true,
-            lastFencingToken: fencingToken,
-          },
-          $inc: {
-            allocationCounter: 1,
-          },
-        },
-        {
-          new: true,
-          upsert: true,
-          session,
-          setDefaultsOnInsert: true,
-        }
-      );
-    });
+          // 4. Atomic upsert under multi-document transaction retry
+          return await ChestNumberConfig.findOneAndUpdate(
+            { groupId },
+            {
+              $set: {
+                groupId,
+                startNumber: startInt,
+                endNumber: endInt,
+                isActive: isActive !== undefined ? Boolean(isActive) : true,
+                lastFencingToken: lockHandle.fencingToken,
+              },
+              $inc: {
+                allocationCounter: 1,
+              },
+            },
+            {
+              returnDocument: "after",
+              upsert: true,
+              session,
+              setDefaultsOnInsert: true,
+            }
+          );
+        });
+      },
+      {
+        activeGroupId: groupId,
+        busyMessage:
+          "Another range modification is currently in progress. Please retry in a few seconds.",
+      }
+    );
 
     res.status(200).json({
       success: true,
@@ -235,9 +221,15 @@ const createOrUpdateRange = async (req, res) => {
       data: updatedConfig,
     });
   } catch (error) {
+    if (
+      error instanceof LockAcquisitionTimeoutError ||
+      error.name === "LockAcquisitionTimeoutError" ||
+      error instanceof LockOwnershipLostError ||
+      error.name === "LockOwnershipLostError"
+    ) {
+      return res.status(409).json({ message: error.message });
+    }
     sendError(res, 400, "Failed to configure chest number range", error);
-  } finally {
-    await SystemLock.releaseLock(CHEST_RANGE_MUTEX, workerToken);
   }
 };
 
@@ -284,29 +276,62 @@ const deleteRange = async (req, res) => {
       return res.status(400).json({ message: "Invalid category group ID" });
     }
 
-    const config = await ChestNumberConfig.findOne({
-      $or: [{ groupId: id }, { _id: id }],
-    });
-    if (!config) {
-      return res.status(404).json({ message: "Range configuration not found" });
-    }
+    const result = await withDistributedLock(
+      CHEST_RANGE_MUTEX,
+      async (lockHandle) => {
+        return lockHandle.runTransaction("deleteRange", async (session) => {
+          const config = await ChestNumberConfig.findOne({
+            $or: [{ groupId: id }, { _id: id }],
+          }).session(session);
 
-    const targetGroupId = config.groupId;
+          if (!config) {
+            const err = new Error("Range configuration not found");
+            err.status = 404;
+            throw err;
+          }
 
-    const participantsCount = await Participant.countDocuments({ groupId: targetGroupId });
-    if (participantsCount > 0) {
-      return res.status(400).json({
-        message: `Cannot delete range: ${participantsCount} participant(s) are currently assigned to this group. Remove or reassign them first.`,
-      });
-    }
+          const targetGroupId = config.groupId;
 
-    await ChestNumberConfig.findByIdAndDelete(config._id);
+          const participantsCount = await Participant.countDocuments({
+            ...Participant.OFFICIAL_FILTER,
+            groupId: targetGroupId,
+          }).session(session);
 
-    res.json({
-      success: true,
-      message: "Chest number range removed successfully",
-    });
+          if (participantsCount > 0) {
+            const err = new Error(
+              `Cannot delete range: ${participantsCount} participant(s) are currently assigned to this group. Remove or reassign them first.`
+            );
+            err.status = 400;
+            throw err;
+          }
+
+          await ChestNumberConfig.findByIdAndDelete(config._id).session(session);
+
+          return {
+            success: true,
+            message: "Chest number range removed successfully",
+          };
+        });
+      },
+      {
+        busyMessage:
+          "Another range or participant operation is currently in progress. Please retry in a few seconds.",
+      }
+    );
+
+    res.json(result);
   } catch (error) {
+    if (error && typeof error.status === "number") {
+      return res.status(error.status).json({ message: error.message });
+    }
+    if (
+      error instanceof LockAcquisitionTimeoutError ||
+      error.name === "LockAcquisitionTimeoutError" ||
+      error instanceof LockOwnershipLostError ||
+      error.name === "LockOwnershipLostError"
+    ) {
+      return res.status(409).json({ message: error.message });
+    }
     sendError(res, 500, "Failed to delete chest number range", error);
   }
 };
